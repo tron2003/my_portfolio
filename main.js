@@ -86,43 +86,52 @@
   year();
 
   // ---------- Ensō video ----------
-  // On load the brush circle grows from a single point, turning, and settles
-  // at full size; then the seal is stamped. As you scroll away, the clip
-  // scrubs backwards and the circle turns and shrinks into the distance.
+  // On load the circle is painted like a real stroke: the brush lands slowly,
+  // sweeps fast through the middle, then drags out its dry tail. The ink starts
+  // wet and soft and sharpens as it dries. Once settled it breathes very gently.
+  // As you scroll away, the clip scrubs backwards and the circle fades into the distance.
   const video = document.getElementById("enso-video");
-  const seal = document.querySelector(".seal-stamp");
+  const wrap = document.getElementById("enso-wrap");
   const hero = document.querySelector(".hero");
   let introDone = reduceMotion;
   let duration = 8;
+  const end = () => duration - 0.05;
   const seek = (t) => {
     if (video.readyState >= 1 && Math.abs(video.currentTime - t) > 0.004) video.currentTime = t;
   };
+  // Brush pressure curve (ease-in-out cubic): slow landing, fast sweep, slow lift.
+  const stroke = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+  function settle() {
+    introDone = true;
+    wrap.style.filter = "";
+    wrap.classList.add("settled");
+    onScrollVideo();
+  }
   function intro() {
     duration = video.duration || duration;
     if (reduceMotion) {
-      seek(duration - 0.05);
-      seal.classList.add("on");
+      seek(end());
+      wrap.classList.add("settled");
       return;
     }
-    const start = performance.now(), length = 2600;
+    // A short pause so the name rises first, then the brush lands.
+    const start = performance.now() + 350, length = 3200;
     const step = (now) => {
-      const p = Math.min(1, (now - start) / length);
-      const eased = 1 - Math.pow(1 - p, 2.4);
-      seek((duration - 0.05) * eased);
+      const p = Math.min(1, Math.max(0, (now - start) / length));
+      seek(end() * stroke(p));
+      // Wet ink: a slight softness that clears as the stroke finishes.
+      const wet = Math.pow(1 - p, 1.5);
+      wrap.style.filter = wet > 0.01 ? `blur(${(wet * 1.2).toFixed(2)}px)` : "";
       if (p < 1) requestAnimationFrame(step);
-      else {
-        introDone = true;
-        seal.classList.add("on");
-        onScrollVideo();
-      }
+      else settle();
     };
     requestAnimationFrame(step);
   }
   function onScrollVideo() {
     if (!introDone) return;
     const p = Math.min(1, Math.max(0, window.scrollY / (hero.offsetHeight * 0.85)));
-    seek((duration - 0.05) * (1 - p * 0.9));
-    seal.style.opacity = String(Math.max(0, 1 - p * 3));
+    seek(end() * (1 - p * 0.9));
+    wrap.style.opacity = String(1 - p * 0.4);
   }
   video.pause();
   // Load the clip into memory first so it can be scrubbed frame by frame on
@@ -140,7 +149,7 @@
       else video.addEventListener("loadedmetadata", intro, { once: true });
     });
   // If the video can't load, the poster (the full circle) stays in place.
-  video.addEventListener("error", () => seal.classList.add("on"), true);
+  video.addEventListener("error", () => wrap.classList.add("settled"), true);
 
   // ---------- Reading progress ----------
   const bar = document.getElementById("progress");
