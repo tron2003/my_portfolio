@@ -1,4 +1,7 @@
-import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+// three.js (~600 KB) is loaded only when the contact section comes near the
+// viewport, so it never competes with the hero animation on first load.
+const THREE_URL = "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+let THREE;
 // Joins indexed geometries that share position, normal and uv attributes into one.
 function mergeGeometries(parts) {
     let vertexCount = 0, indexCount = 0;
@@ -644,4 +647,29 @@ function mountTree(container) {
         };
     }
 }
-mountTree(document.getElementById("tree"));
+// Build the tree when its box is within ~900px of the screen, during idle time.
+const treeBox = document.getElementById("tree");
+const whenIdle = (cb) => ("requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 1500 }) : setTimeout(cb, 200));
+async function loadTree() {
+    try {
+        THREE = await import(THREE_URL);
+    }
+    catch {
+        return; // Offline or CDN blocked: the page works without the tree.
+    }
+    mountTree(treeBox);
+}
+if (treeBox) {
+    if ("IntersectionObserver" in window) {
+        const near = new IntersectionObserver((entries) => {
+            if (entries.some((e) => e.isIntersecting)) {
+                near.disconnect();
+                whenIdle(loadTree);
+            }
+        }, { rootMargin: "900px 0px" });
+        near.observe(treeBox);
+    }
+    else {
+        whenIdle(loadTree);
+    }
+}

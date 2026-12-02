@@ -85,16 +85,28 @@
   copyEmail(document.getElementById("copy"), document.getElementById("mail"));
   year();
 
+  // ---------- First paint ----------
+  // Nothing in the hero animates until the fonts have arrived (or 1.5 s has
+  // passed), so the name never rises in a fallback font and then swaps.
+  // The `ready` class starts the CSS animations; index.html also adds it after
+  // 3 s as a safety net in case this script fails.
+  const root = document.documentElement;
+  const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+  const pageReady = Promise.race([fontsReady, new Promise((r) => setTimeout(r, 1500))]);
+
   // ---------- Ensō video ----------
-  // On load the circle is painted like a real stroke: the brush lands slowly,
-  // sweeps fast through the middle, then drags out its dry tail. The ink starts
-  // wet and soft and sharpens as it dries. Once settled it breathes very gently.
-  // As you scroll away, the clip scrubs backwards and the circle fades into the distance.
+  // The circle stays hidden until it can be painted, so the poster never flashes
+  // the finished circle and then vanishes. The brush lands slowly, sweeps fast
+  // through the middle and drags out its tail. Once settled it breathes gently.
+  // If the clip is slow to arrive, or the visitor has already scrolled, the
+  // finished circle simply fades in instead of drawing late.
+  // As you scroll away, the clip scrubs backwards and fades into the distance.
   const video = document.getElementById("enso-video");
   const wrap = document.getElementById("enso-wrap");
   const hero = document.querySelector(".hero");
   let introDone = reduceMotion;
   let duration = 8;
+  let videoReady = false, pageIsReady = false, started = false;
   const end = () => duration - 0.05;
   const seek = (t) => {
     if (video.readyState >= 1 && Math.abs(video.currentTime - t) > 0.004) video.currentTime = t;
@@ -103,29 +115,46 @@
   const stroke = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
   function settle() {
     introDone = true;
-    wrap.style.filter = "";
     wrap.classList.add("settled");
     onScrollVideo();
+  }
+  // Show the finished circle with a soft fade (slow network, late scroll, or no video).
+  function showFinished() {
+    if (video.readyState >= 1) {
+      duration = video.duration || duration;
+      seek(end());
+    }
+    wrap.style.transition = "opacity 0.8s ease";
+    wrap.style.opacity = "1";
+    setTimeout(() => (wrap.style.transition = ""), 900);
+    settle();
   }
   function intro() {
     duration = video.duration || duration;
     if (reduceMotion) {
       seek(end());
-      wrap.classList.add("settled");
+      wrap.style.opacity = "1";
+      settle();
       return;
     }
+    seek(0);
+    // Frame 0 is blank paper, so the circle can be made visible straight away.
+    wrap.style.opacity = "1";
     // A short pause so the name rises first, then the brush lands.
     const start = performance.now() + 350, length = 3200;
     const step = (now) => {
       const p = Math.min(1, Math.max(0, (now - start) / length));
       seek(end() * stroke(p));
-      // Wet ink: a slight softness that clears as the stroke finishes.
-      const wet = Math.pow(1 - p, 1.5);
-      wrap.style.filter = wet > 0.01 ? `blur(${(wet * 1.2).toFixed(2)}px)` : "";
       if (p < 1) requestAnimationFrame(step);
       else settle();
     };
     requestAnimationFrame(step);
+  }
+  function maybeStart() {
+    if (started || !pageIsReady || !videoReady) return;
+    started = true;
+    if (window.scrollY > 40) showFinished();
+    else intro();
   }
   function onScrollVideo() {
     if (!introDone) return;
@@ -133,6 +162,10 @@
     seek(end() * (1 - p * 0.9));
     wrap.style.opacity = String(1 - p * 0.4);
   }
+  const onVideoReady = () => {
+    videoReady = true;
+    maybeStart();
+  };
   video.pause();
   // Load the clip into memory first so it can be scrubbed frame by frame on
   // any host (some servers don't allow seeking within a streamed file).
@@ -140,16 +173,34 @@
   fetch(type)
     .then((r) => (r.ok ? r.blob() : Promise.reject()))
     .then((blob) => {
-      video.addEventListener("loadedmetadata", intro, { once: true });
+      video.addEventListener("loadedmetadata", onVideoReady, { once: true });
       video.src = URL.createObjectURL(blob);
       video.load();
     })
     .catch(() => {
-      if (video.readyState >= 1) intro();
-      else video.addEventListener("loadedmetadata", intro, { once: true });
+      if (video.readyState >= 1) onVideoReady();
+      else video.addEventListener("loadedmetadata", onVideoReady, { once: true });
     });
-  // If the video can't load, the poster (the full circle) stays in place.
-  video.addEventListener("error", () => wrap.classList.add("settled"), true);
+  // If the video can't load, the poster (the full circle) fades in instead.
+  video.addEventListener("error", () => {
+    if (!started) {
+      started = true;
+      showFinished();
+    }
+  }, true);
+
+  pageReady.then(() => {
+    root.classList.add("ready");
+    pageIsReady = true;
+    maybeStart();
+    // Don't keep visitors waiting for the brush on a slow connection.
+    setTimeout(() => {
+      if (!started) {
+        started = true;
+        showFinished();
+      }
+    }, 2500);
+  });
 
   // ---------- Reading progress ----------
   const bar = document.getElementById("progress");
